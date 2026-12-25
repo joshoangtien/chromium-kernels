@@ -11,25 +11,46 @@ permissions:
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: chromium-kernels
       SOURCE: https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels
     steps:
       - uses: actions/checkout@v4
-      - name: Download and verify
+      - name: Download and verify new kernels
         run: |
           mkdir kernels
+          # Files already published with the expected digest are left untouched.
+          gh release view "$TAG" --json assets --jq '.assets[] | "\(.digest | sub("sha256:"; ""))  \(.name)"' > published.txt || true
+          grep -vxFf published.txt SHA256SUMS > new.txt || true
+          cat new.txt
           while read -r _ name; do
             curl -fL --retry 3 -sS -o "kernels/$name" "$SOURCE/$name"
-          done < SHA256SUMS
-          cd kernels && sha256sum --strict -c ../SHA256SUMS
+          done < new.txt
+          if [ -s new.txt ]; then (cd kernels && sha256sum --strict -c ../new.txt); fi
+      - name: Start the Linux kernel
+        run: |
+          shopt -s nullglob
+          for archive in kernels/*-linux-x64.tar.gz; do
+            sudo rm -rf /opt/kernel-test && sudo mkdir /opt/kernel-test
+            sudo tar -xzf "$archive" -C /opt/kernel-test
+            chrome=/opt/kernel-test/chrome/chrome
+            # Ubuntu 24.04 blocks the Chromium sandbox unless a profile allows user namespaces.
+            printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile kernel-test %s flags=(unconfined) {\n  userns,\n}\n' "$chrome" \
+              | sudo tee /etc/apparmor.d/kernel-test
+            sudo apparmor_parser -r /etc/apparmor.d/kernel-test
+            "$chrome" --version --moltskin-capabilities
+            echo '<p id=r></p><script>r.textContent="rendered "+(6*7)+" webdriver="+navigator.webdriver</script>' > page.html
+            timeout 60 "$chrome" --headless=new --user-data-dir="$(mktemp -d)" --dump-dom "file://$PWD/page.html" | tee dom.txt
+            grep -q 'rendered 42' dom.txt
+          done
       - name: Publish release
         run: |
+          shopt -s nullglob
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "XBrowser Chromium kernels" \
               --notes "Unmodified copies of the prebuilt kernels released by Moltskin (MIT). Checksums: SHA256SUMS."
           fi
-          gh release upload "$TAG" --clobber SHA256SUMS kernels/*
+          gh release upload "$TAG" --clobber kernels/* SHA256SUMS
           gh release edit "$TAG" --draft=false
