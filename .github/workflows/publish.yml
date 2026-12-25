@@ -1,0 +1,35 @@
+name: Publish kernels
+
+on:
+  push:
+    branches: [main]
+    paths: [SHA256SUMS, .github/workflows/publish.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: chromium-kernels
+      SOURCE: https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify
+        run: |
+          mkdir kernels
+          while read -r _ name; do
+            curl -fL --retry 3 -sS -o "kernels/$name" "$SOURCE/$name"
+          done < SHA256SUMS
+          cd kernels && sha256sum --strict -c ../SHA256SUMS
+      - name: Publish release
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "XBrowser Chromium kernels" \
+              --notes "Unmodified copies of the prebuilt kernels released by Moltskin (MIT). Checksums: SHA256SUMS."
+          fi
+          gh release upload "$TAG" --clobber SHA256SUMS kernels/*
+          gh release edit "$TAG" --draft=false
