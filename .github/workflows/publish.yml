@@ -1,4 +1,4 @@
-name: Publish kernels
+name: Check kernels
 
 on:
   push:
@@ -10,28 +10,21 @@ permissions:
   contents: write
 
 jobs:
-  publish:
+  check:
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: chromium-kernels
-      SOURCE: https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels
     steps:
       - uses: actions/checkout@v4
-      - name: Download and verify new kernels
+      - name: Compare the published files with SHA256SUMS
+        run: |
+          gh release view "$TAG" --json assets --jq '.assets[] | select(.name != "SHA256SUMS") | "\(.digest | sub("sha256:"; ""))  \(.name)"' | sort > published.txt
+          sort SHA256SUMS | diff - published.txt
+      - name: Start the Linux kernels
         run: |
           mkdir kernels
-          # Files already published with the expected digest are left untouched.
-          gh release view "$TAG" --json assets --jq '.assets[] | "\(.digest | sub("sha256:"; ""))  \(.name)"' > published.txt || true
-          grep -vxFf published.txt SHA256SUMS > new.txt || true
-          cat new.txt
-          while read -r _ name; do
-            curl -fL --retry 3 -sS -o "kernels/$name" "$SOURCE/$name"
-          done < new.txt
-          if [ -s new.txt ]; then (cd kernels && sha256sum --strict -c ../new.txt); fi
-      - name: Start the Linux kernel
-        run: |
-          shopt -s nullglob
+          gh release download "$TAG" --dir kernels --pattern '*-linux-x64.tar.gz'
           for archive in kernels/*-linux-x64.tar.gz; do
             sudo rm -rf /opt/kernel-test && sudo mkdir /opt/kernel-test
             sudo tar -xzf "$archive" -C /opt/kernel-test
@@ -40,17 +33,13 @@ jobs:
             printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile kernel-test %s flags=(unconfined) {\n  userns,\n}\n' "$chrome" \
               | sudo tee /etc/apparmor.d/kernel-test
             sudo apparmor_parser -r /etc/apparmor.d/kernel-test
-            "$chrome" --version --moltskin-capabilities
+            # Each kernel answers to the switch it was built with.
+            "$chrome" --version --xbrowser-capabilities --moltskin-capabilities
             echo '<p id=r></p><script>r.textContent="rendered "+(6*7)+" webdriver="+navigator.webdriver</script>' > page.html
             timeout 60 "$chrome" --headless=new --user-data-dir="$(mktemp -d)" --dump-dom "file://$PWD/page.html" | tee dom.txt
             grep -q 'rendered 42' dom.txt
           done
-      - name: Publish release
+      - name: Update the release text and checksums
         run: |
-          shopt -s nullglob
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "XBrowser Chromium kernels" \
-              --notes "Unmodified copies of the prebuilt kernels released by Moltskin (MIT). Checksums: SHA256SUMS."
-          fi
-          gh release upload "$TAG" --clobber kernels/* SHA256SUMS
-          gh release edit "$TAG" --draft=false
+          gh release upload "$TAG" --clobber SHA256SUMS
+          gh release edit "$TAG" --notes "xbrowser-kernel files are built by XBrowser. moltskin-kernel files are unmodified copies of the kernels released by Moltskin (MIT). Checksums: SHA256SUMS."
