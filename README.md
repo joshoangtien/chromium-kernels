@@ -6,7 +6,7 @@ Prebuilt Chromium kernels downloaded by XBrowser, published under the
 | Files | Built by |
 |---|---|
 | `xbrowser-kernel-*` | XBrowser, from Chromium with the XBrowser patches |
-| `moltskin-kernel-*` | [Moltskin](https://github.com/yushui2022/Moltskin-Browser), unmodified copies. Kept for the platforms and versions XBrowser has not built yet, and for older XBrowser releases that download them. |
+| `moltskin-kernel-*` | [Moltskin](https://github.com/yushui2022/Moltskin-Browser), unmodified copies. Kept for the platforms and versions XBrowser has not built yet. |
 
 The XBrowser patches derive from Moltskin (MIT, see [LICENSE](LICENSE)). XBrowser is independent and is not
 affiliated with or endorsed by the Moltskin maintainers.
